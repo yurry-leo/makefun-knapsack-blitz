@@ -32,8 +32,15 @@ Engines (chosen per case, all exact):
 
 No input size is assumed: capacities and weights may be huge; none of the
 engines except the SWAR lane count depends on the magnitude of W.
+
+I/O (per the competition rules, which override the brief): the harness
+places the batch in /input/<id>.in and reads the answers from
+/output/<id>.out; stdin is closed and stdout is not read there. Locally
+the solver falls back to stdin/stdout when /input holds no .in file.
 """
 
+import glob
+import os
 import sys
 from bisect import bisect_right
 
@@ -189,10 +196,32 @@ def _branch_and_bound(items, W):
     # greedy incumbent (density order, then a single-swap improvement pass)
     best = 0
     cap = W
+    taken = [False] * n
     for i in range(n):
         if ws[i] <= cap:
             best += vs[i]
             cap -= ws[i]
+            taken[i] = True
+    # single-swap improvement: replace one taken item by one untaken item
+    # of higher value whenever the freed capacity allows it; repeat until
+    # no single swap improves the incumbent. A stronger incumbent prunes
+    # the DFS below harder.
+    improved = True
+    while improved:
+        improved = False
+        for j in range(n):
+            if taken[j]:
+                continue
+            for i in range(n):
+                if not taken[i]:
+                    continue
+                if ws[j] <= cap + ws[i] and vs[j] > vs[i]:
+                    taken[i] = False
+                    taken[j] = True
+                    best += vs[j] - vs[i]
+                    cap += ws[i] - ws[j]
+                    improved = True
+                    break
 
     # iterative DFS; stack entries are (index, weight_used, value)
     stack = [(0, 0, 0)]
@@ -269,25 +298,56 @@ def _solve_case(items, W):
     return base + ans
 
 
+def _read_input():
+    """Read the test batch.
+
+    The harness runs one test at a time: it places the batch in
+    /input/<id>.in (the only file in /input) and expects the answers in
+    /output/<id>.out. Standard input is closed there and standard output
+    is not read. Locally (no /input/*.in), read stdin instead so the
+    solver can still be tested by hand.
+    Returns (raw_bytes, out_path or None).
+    """
+    ins = sorted(glob.glob("/input/*.in"))
+    if ins:
+        with open(ins[0], "rb") as f:
+            raw = f.read()
+        stem = os.path.basename(ins[0])
+        if stem.endswith(".in"):
+            stem = stem[:-3]
+        return raw, "/output/" + stem + ".out"
+    return sys.stdin.buffer.read(), None
+
+
+def _write_out(text, out_path):
+    """Write answers to /output/<id>.out in the harness, else stdout."""
+    if out_path is not None:
+        os.makedirs("/output", exist_ok=True)
+        with open(out_path, "w") as f:
+            f.write(text + "\n" if text else "")
+    else:
+        sys.stdout.write(text)
+
+
 def solve() -> None:
-    data = list(map(int, sys.stdin.buffer.read().split()))
-    if not data:
-        return
-    t = data[0]
-    p = 1
+    raw, out_path = _read_input()
+    data = list(map(int, raw.split()))
     out = []
-    ap = out.append
-    for _ in range(t):
-        n = data[p]
-        W = data[p + 1]
-        p += 2
-        items = []
-        ap_i = items.append
-        for _ in range(n):
-            ap_i((data[p], data[p + 1]))
+    if data:
+        t = data[0]
+        p = 1
+        ap = out.append
+        for _ in range(t):
+            n = data[p]
+            W = data[p + 1]
             p += 2
-        ap(str(_solve_case(items, W)))
-    sys.stdout.write("\n".join(out))
+            items = []
+            ap_i = items.append
+            for _ in range(n):
+                ap_i((data[p], data[p + 1]))
+                p += 2
+            ap(str(_solve_case(items, W)))
+    _write_out("\n".join(out), out_path)
 
 
 if __name__ == "__main__":
